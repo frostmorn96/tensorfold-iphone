@@ -1,0 +1,45 @@
+name: Build unsigned IPA
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Build engine library
+        run: |
+          git clone -b phone-preview https://github.com/ThinkOffApp/TensorFold.git engine
+          cd engine
+          git checkout 6b52e30ce
+          LIB=$(zig env | sed -n 's/.*\.lib_dir = "\(.*\)".*/\1/p')
+          tools/ios/zig_lib_ios.sh "$LIB" /tmp/zig-lib-ios
+          zig build qwen4-app-lib -Dios-zig-lib=/tmp/zig-lib-ios
+          mkdir -p ../vendor/ios
+          cp zig-out/ios/libtfqwen4.a tools/ios/tfqwen4.h ../vendor/ios/
+
+      - name: Build app (unsigned)
+        run: |
+          xcodegen generate
+          xcodebuild -quiet -project TensorFold.xcodeproj -scheme TensorFold \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            PRODUCT_BUNDLE_IDENTIFIER=com.frostmorn96.tensorfold build
+
+      - name: Package IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/TensorFold.app Payload/
+          zip -qry TensorFold.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TensorFold-ipa
+          path: TensorFold.ipa
